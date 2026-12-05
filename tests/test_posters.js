@@ -23,3 +23,20 @@ test('new season requires a dated released episode and excludes future/undated/s
 test('poster qualities keep online/torrent provenance separate and disappear when unavailable or expired',()=>{const {ui,values}=setup();assert.equal(ui.posterQualities(movie),'');ui.learn(movie,{qualities:['1080p'],languages:['uk']});ui.learnTorrents(movie,{Results:[{Title:'Oppenheimer (2023) 2160p [ENG]'}]});const html=ui.posterQualities(movie);assert.match(html,/Онлайн: Full HD · UA/);assert.match(html,/Торрент: 4K · EN/);assert.ok(!html.includes('HDR'));values.faborn_ukr_badges='off';assert.equal(ui.posterQualities(movie),'');});
 test('next partially visible card becomes the first card of the new page',()=>{const {ui}=setup();for(let i=0;i<6;i++)assert.equal(ui.pageStart(i,0,6),0);assert.equal(ui.pageStart(6,0,6),6);assert.equal(ui.pageStart(7,6,6),6);assert.equal(ui.pageStart(5,6,6),0);assert.equal(ui.pageStart(2,0,2),2);});
 test('initial focus repairs a competing plugin but stops immediately after user navigation',()=>{const {ui}=setup();const button={classList:{contains:()=>false},offsetParent:true},record={initialFocus:true,start:{last:'competitor'},node:{querySelector:()=>button}};ui.preferFabornFocus(record,true);assert.equal(record.start.last,button);ui.endInitialFocus(record);record.start.last='user choice';ui.preferFabornFocus(record,true);assert.equal(record.start.last,'user choice');});
+test('initial card focus settles once and late metadata cannot select Faborn again',()=>{
+ let focused=false,calls=0;const cleared=[],button={classList:{contains:name=>name==='focus'&&focused},offsetParent:true},root={clearTimeout:id=>cleared.push(id)};
+ const L={Storage:{get:(key,fallback)=>fallback},Controller:{own:()=>true,collectionFocus(){focused=true;calls++;}}},ui=factory(root,L,n=>n);
+ const record={initialFocus:true,focusTimer:7,start:{last:null},node:{querySelector:()=>button}};
+ ui.preferFabornFocus(record,true);assert.equal(calls,0);ui.preferFabornFocus(record);
+ assert.equal(calls,1);assert.equal(record.initialFocus,false);assert.deepEqual(cleared,[7]);
+ focused=false;record.start.last='another action';for(let i=0;i<12;i++)ui.preferFabornFocus(record);
+ assert.equal(calls,1);assert.equal(record.start.last,'another action');
+});
+test('initial focus waits for the card controller and respects the off setting',()=>{
+ let owns=false,focused=false,calls=0;const values={},button={classList:{contains:name=>name==='focus'&&focused},offsetParent:true};
+ const L={Storage:{get:(key,fallback)=>values[key]??fallback},Controller:{own:()=>owns,collectionFocus(){calls++;focused=true;}}};
+ const ui=factory({},L,n=>n),record={initialFocus:true,start:{last:null},node:{querySelector:()=>button}};
+ ui.preferFabornFocus(record);assert.equal(calls,0);assert.equal(record.initialFocus,true);
+ values.faborn_ukr_initial_focus='off';owns=true;ui.preferFabornFocus(record);assert.equal(calls,0);
+ values.faborn_ukr_initial_focus='on';ui.preferFabornFocus(record);assert.equal(calls,1);assert.equal(record.initialFocus,false);
+});

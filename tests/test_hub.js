@@ -10,6 +10,21 @@ function env(){
 const show={id:71728,name:'Юний Шелдон',original_name:'Young Sheldon',first_air_date:'2017-09-25',media_type:'tv',source:'tmdb'};
 const film={id:100,title:'Фільм',original_title:'Movie',release_date:'2023-01-01',vote_average:8,runtime:89,source:'tmdb'};
 const episodes=[1,2,3,4].map(n=>({season_number:2,episode_number:n,name:'Серія '+n,air_date:n===4?'2099-01-01':'2023-01-01'}));
+test('library updates preserve an unchanged card icon but repaint real state and profile changes',()=>{
+ const e=env(),nodes=[];
+ function element(){const attrs={},classes=new Set();return {writes:0,className:'',set innerHTML(value){this.html=value;this.writes++;},setAttribute:(k,v)=>attrs[k]=v,getAttribute:k=>attrs[k],classList:{toggle(c,on){if(on)classes.add(c);else classes.delete(c);}}};}
+ const row={querySelector:()=>nodes.find(n=>n.className.includes('view--faborn-follow')),appendChild:n=>nodes.push(n)},card={querySelector:()=>row};
+ e.root.document={createElement:element,documentElement:{contains:n=>nodes.includes(n)}};
+ const jq=()=>({on(){return this;}}),api=factory(e.root,e.L,jq);
+ api.full({type:'complite',data:{movie:film},object:{activity:{render:()=>card}}});const button=nodes[0];assert.equal(button.writes,1);
+ for(let i=0;i<5;i++)api.saveMovie({...film,id:film.id+10+i},'wanted');assert.equal(button.writes,1);
+ api.saveMovie(film,'wanted');assert.equal(button.writes,2);assert.match(button.getAttribute('aria-label'),/Хочу подивитися/);
+ api.saveMovie(film,'wanted');assert.equal(button.writes,2);
+ api.saveMovie(film,'watched');assert.equal(button.writes,3);assert.match(button.getAttribute('aria-label'),/Переглянуто/);
+ e.profile('other');api.saveMovie({...film,id:999},'wanted');assert.equal(button.writes,4);assert.equal(button.getAttribute('aria-pressed'),'false');
+ e.profile('file_view');api.saveMovie({...film,id:998},'wanted');assert.equal(button.writes,5);assert.equal(button.getAttribute('aria-pressed'),'true');
+ api.saveMovie(film,'remove');assert.equal(button.writes,6);assert.equal(button.getAttribute('aria-pressed'),'false');
+});
 test('header continue combines online/torrent history and library with newest progress first, without requests',()=>{
  const e=env();e.history.push(film,show,film);e.api.follow(show,true);
  e.storage.faborn_ukr_poster_episode_index={'tv:71728':{episodes:['2:1']}};

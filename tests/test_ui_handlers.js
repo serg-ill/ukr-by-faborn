@@ -54,14 +54,14 @@ test('navigation refresh retains cached native episode scans until that series r
 });
 
 // Exercise the public full-card lifecycle with only the DOM needed for badges.
-function detailSetup(){
- const values={faborn_ukr_ratings:'off',faborn_ukr_torrent_quality:'search'},timers=new Map(),hooks={};let serial=0;
+function detailSetup(options={}){
+ const values={faborn_ukr_ratings:'off',faborn_ukr_torrent_quality:'search',...options.values},timers=new Map(),hooks={},menus=[];let serial=0;
  function element(){
-  const attrs={},classes=new Set(),node={children:[],parentNode:null,style:{},textContent:''};
+  const attrs={},classes=new Set(),node={children:[],parentNode:null,style:{},textContent:'',removals:0};
   node.classList={add:c=>classes.add(c),remove:c=>classes.delete(c),contains:c=>classes.has(c),toggle(c,on){if(on)classes.add(c);else classes.delete(c);}};
   Object.defineProperty(node,'className',{get:()=>[...classes].join(' '),set(v){classes.clear();v.split(/\s+/).filter(Boolean).forEach(c=>classes.add(c));}});
   node.setAttribute=(k,v)=>attrs[k]=String(v);node.getAttribute=k=>attrs[k]??null;
-  node.removeChild=c=>{node.children.splice(node.children.indexOf(c),1);c.parentNode=null;return c;};
+  node.removeChild=c=>{node.removals++;node.children.splice(node.children.indexOf(c),1);c.parentNode=null;return c;};
   node.appendChild=c=>{if(c.parentNode)c.parentNode.removeChild(c);node.children.push(c);c.parentNode=node;return c;};
   node.contains=c=>node===c||node.children.some(child=>child.contains(c));
   node.querySelectorAll=selector=>{
@@ -80,14 +80,38 @@ function detailSetup(){
   }});
   return node;
  }
- const container=element(),node=element();container.appendChild(node);
+ const container=element(),node=element(),row=element();container.appendChild(node);row.className='full-start-new__buttons';node.appendChild(row);
+ function addButton(name){const b=element();b.className='full-start__button selector '+name;b.textContent=name;row.appendChild(b);return b;}
+ (options.buttons||[]).forEach(addButton);
  const root={document:{createElement:element,documentElement:container},setTimeout(fn){timers.set(++serial,fn);return serial;},clearTimeout(id){timers.delete(id);}};
- const L={Storage:{get:(k,f)=>values[k]??f,set:(k,v)=>values[k]=v},TMDB:{image:p=>'https://image.test/'+p}};
+ const L={Storage:{get:(k,f)=>values[k]??f,set:(k,v)=>values[k]=v},TMDB:{image:p=>'https://image.test/'+p},Controller:{enabled:()=>({name:'full_start'}),toggle(){}},Select:{show:menu=>menus.push(menu),hide(){}}};
  const ui=factory(root,L,null),movie={...film,production_companies:[{name:'Studio',logo_path:'/studio.png'}]};
  const event={type:'complite',data:{movie},object:{activity:{render:()=>node}},link:{use:h=>Object.assign(hooks,h)}};
  ui.full(event);
- return {ui,movie,node,hooks,timers,logo:()=>node.querySelector('.fbr-release-logo')};
+ return {ui,movie,node,row,event,values,addButton,menus,hooks,timers,logo:()=>node.querySelector('.fbr-release-logo')};
 }
+test('card ordering retains live buttons when a saved source arrives late',()=>{
+ const e=detailSetup({buttons:['button--play','view--faborn-ukr','view--faborn-torrent','button--book'],values:{faborn_ukr_button_order:['online','torrent','source:view--late','watch','bookmark']}}),original=e.row.children.slice();
+ assert.equal(e.row.removals,0);assert.deepEqual(e.row.children,original);
+ const late=e.addButton('view--late');e.ui.full(e.event);
+ assert.equal(e.row.removals,0);assert.deepEqual(e.row.children,original.concat(late));
+ assert.deepEqual(e.row.children.slice().sort((a,b)=>+a.style.order-+b.style.order).map(e.ui.buttonKey),['online','torrent','source:view--late','watch','bookmark']);
+ let writes=0;for(const b of e.row.children)b.style=new Proxy(b.style,{set(target,key,value){writes++;target[key]=value;return true;}});
+ for(let i=0;i<12;i++)e.ui.learn(e.movie,{qualities:['1080p'],languages:['uk']});
+ assert.equal(writes,0);assert.equal(e.row.removals,0);e.hooks.onDestroy();
+});
+test('button editor follows visual order and retains focus and duplicate torrent hiding',()=>{
+ const e=detailSetup({buttons:['button--play','view--torrent','view--faborn-ukr','view--faborn-torrent','button--book']});
+ const online=e.node.querySelector('.view--faborn-ukr');online.classList.add('focus');
+ assert.equal(e.node.querySelector('.view--torrent').classList.contains('fbr-duplicate-button'),true);
+ e.ui.editButtons();let menu=e.menus.at(-1);
+ assert.deepEqual(menu.items.filter(r=>r.key).map(r=>r.key),['online','torrent','watch','bookmark']);
+ menu.onSelect(menu.items.find(r=>r.key==='bookmark'));menu=e.menus.at(-1);menu.onSelect(menu.items[0]);
+ assert.deepEqual(e.menus.at(-1).items.filter(r=>r.key).map(r=>r.key),['bookmark','online','torrent','watch']);
+ assert.equal(e.node.querySelector('.button--book').style.order,'1');assert.equal(online.classList.contains('focus'),true);assert.equal(e.row.removals,0);
+ menu=e.menus.at(-1);menu.onSelect(menu.items.find(r=>r.reset));
+ assert.deepEqual(e.menus.at(-1).items.filter(r=>r.key).map(r=>r.key),['online','torrent','watch','bookmark']);e.hooks.onDestroy();
+});
 test('a queued studio logo load after removal and card destruction cannot throw',()=>{
  const e=detailSetup(),img=e.logo(),loaded=img.onload;img.naturalWidth=92;
  img.parentNode.removeChild(img);e.hooks.onDestroy();
