@@ -22,21 +22,27 @@ test('native watched episodes from later seasons are found from verified metadat
 test('new season requires a dated released episode and excludes future/undated/special seasons',()=>{const {ui,put}=setup();const seasons=[{season_number:0,episode_count:1,air_date:'2024-01-01'},{season_number:3,episode_count:1,air_date:'2025-01-01'},{season_number:4,episode_count:1,air_date:'2099-01-01'},{season_number:5,episode_count:0,air_date:'2025-01-01'},{season_number:6,episode_count:1,air_date:null}];assert.equal(ui.releasedSeason(seasons,2,Date.parse('2026-10-01')),3);assert.equal(ui.releasedSeason(seasons,3,Date.parse('2026-10-01')),0);ui.rememberSeasons({...tv,seasons});ui.rememberEpisode('tmdb-tv-136311',{season:2,episode:7});put('27Shrinking',{percent:100});assert.equal(ui.posterProgress(tv).newSeason,3);});
 test('poster qualities keep online/torrent provenance separate and disappear when unavailable or expired',()=>{const {ui,values}=setup();assert.equal(ui.posterQualities(movie),'');ui.learn(movie,{qualities:['1080p'],languages:['uk']});ui.learnTorrents(movie,{Results:[{Title:'Oppenheimer (2023) 2160p [ENG]'}]});const html=ui.posterQualities(movie);assert.match(html,/Онлайн: Full HD · UA/);assert.match(html,/Торрент: 4K · EN/);assert.ok(!html.includes('HDR'));values.faborn_ukr_badges='off';assert.equal(ui.posterQualities(movie),'');});
 test('next partially visible card becomes the first card of the new page',()=>{const {ui}=setup();for(let i=0;i<6;i++)assert.equal(ui.pageStart(i,0,6),0);assert.equal(ui.pageStart(6,0,6),6);assert.equal(ui.pageStart(7,6,6),6);assert.equal(ui.pageStart(5,6,6),0);assert.equal(ui.pageStart(2,0,2),2);});
-test('initial focus repairs a competing plugin but stops immediately after user navigation',()=>{const {ui}=setup();const button={classList:{contains:()=>false},offsetParent:true},record={initialFocus:true,start:{last:'competitor'},node:{querySelector:()=>button}};ui.preferFabornFocus(record,true);assert.equal(record.start.last,button);ui.endInitialFocus(record);record.start.last='user choice';ui.preferFabornFocus(record,true);assert.equal(record.start.last,'user choice');});
-test('initial card focus settles once and late metadata cannot select Faborn again',()=>{
- let focused=false,calls=0;const cleared=[],button={classList:{contains:name=>name==='focus'&&focused},offsetParent:true},root={clearTimeout:id=>cleared.push(id)};
- const L={Storage:{get:(key,fallback)=>fallback},Controller:{own:()=>true,collectionFocus(){focused=true;calls++;}}},ui=factory(root,L,n=>n);
- const record={initialFocus:true,focusTimer:7,start:{last:null},node:{querySelector:()=>button}};
- ui.preferFabornFocus(record,true);assert.equal(calls,0);ui.preferFabornFocus(record);
- assert.equal(calls,1);assert.equal(record.initialFocus,false);assert.deepEqual(cleared,[7]);
- focused=false;record.start.last='another action';for(let i=0;i<12;i++)ui.preferFabornFocus(record);
- assert.equal(calls,1);assert.equal(record.start.last,'another action');
+test('initial preference prepares Lampa once and stops after user navigation',()=>{
+ const {ui}=setup(),button={classList:{contains:()=>false},offsetParent:true};
+ const record={initialFocus:true,start:{last:'unselected default'},node:{querySelector:s=>s==='.view--faborn-ukr'?button:null}};
+ ui.preferFabornFocus(record,true);assert.equal(record.start.last,button);
+ ui.endInitialFocus(record);record.start.last='user choice';ui.preferFabornFocus(record,true);assert.equal(record.start.last,'user choice');
 });
-test('initial focus waits for the card controller and respects the off setting',()=>{
- let owns=false,focused=false,calls=0;const values={},button={classList:{contains:name=>name==='focus'&&focused},offsetParent:true};
- const L={Storage:{get:(key,fallback)=>values[key]??fallback},Controller:{own:()=>owns,collectionFocus(){calls++;focused=true;}}};
- const ui=factory({},L,n=>n),record={initialFocus:true,start:{last:null},node:{querySelector:()=>button}};
- ui.preferFabornFocus(record);assert.equal(calls,0);assert.equal(record.initialFocus,true);
- values.faborn_ukr_initial_focus='off';owns=true;ui.preferFabornFocus(record);assert.equal(calls,0);
- values.faborn_ukr_initial_focus='on';ui.preferFabornFocus(record);assert.equal(calls,1);assert.equal(record.initialFocus,false);
+test('late UI and metadata never issue a second focus command',()=>{
+ let calls=0;const button={classList:{contains:()=>false},offsetParent:true};
+ const ui=factory({}, {Storage:{get:(key,fallback)=>fallback},Controller:{own:()=>true,collectionFocus(){calls++;}}},n=>n);
+ const record={initialFocus:true,start:{last:'Lumio'},node:{querySelector:s=>s==='.view--faborn-ukr'?button:null}};
+ for(let i=0;i<12;i++)ui.preferFabornFocus(record);
+ assert.equal(calls,0);assert.equal(record.start.last,'Lumio');
+});
+test('a visible choice made by another plugin wins over initial Faborn preference',()=>{
+ const cleared=[],focused={offsetParent:true},button={classList:{contains:()=>false}},ui=factory({clearTimeout:id=>cleared.push(id)},{Storage:{get:(k,f)=>f}},n=>n);
+ const record={initialFocus:true,focusTimer:7,start:{last:focused},node:{querySelector:s=>s==='.full-start__button.focus'?focused:button}};
+ ui.preferFabornFocus(record,true);assert.equal(record.start.last,focused);assert.equal(record.initialFocus,false);assert.deepEqual(cleared,[7]);
+});
+test('initial preference respects Lampa choice setting',()=>{
+ const values={faborn_ukr_initial_focus:'off'},button={classList:{contains:()=>false}},ui=factory({}, {Storage:{get:(k,f)=>values[k]??f}},n=>n);
+ const record={initialFocus:true,start:{last:'Lampa'},node:{querySelector:s=>s==='.view--faborn-ukr'?button:null}};
+ ui.preferFabornFocus(record,true);assert.equal(record.start.last,'Lampa');
+ values.faborn_ukr_initial_focus='on';ui.preferFabornFocus(record,true);assert.equal(record.start.last,button);
 });
