@@ -815,8 +815,8 @@ test('matching rejects remakes, other titles and a movie/series mismatch',()=>{
     assert.equal(api.sameTitle(hailCard,{title:'Проєкт Аве Марія',year:2026,type:'tv'},true),false);
     assert.equal(api.sameTitle(fromCard,{title:'Ззовні 4 сезон',originalTitle:'From 4 season',year:2026,season:4,type:'tv'},true),true);
 });
-function multiSourceEnvironment(series=false, intercept) {
-    return environment({respond(req){
+function multiSourceEnvironment(series=false, intercept, options={}) {
+    return environment({...options,respond(req){
         if(intercept && intercept(req)) return;
         req.status=200;
         if(req.url.includes('catalog.json')) req.responseText=JSON.stringify(catalog);
@@ -1053,7 +1053,7 @@ function kinoEnvironment(options={}) {
         } else {req.status=403;req.responseText='';}
         req.onload();
     }
-    const env=environment({respond,panelEvents:options.panelEvents,document:options.document});
+    const env=environment({respond,platform:options.platform,panelEvents:options.panelEvents,document:options.document});
     env.root.FabornKinoBase=kinoReader;env.kino=stateData;
     stateData.nativeRequests=[];stateData.clients=0;stateData.cancels=0;
     if(options.native) env.root.FabornKinoSession=()=>{
@@ -2299,4 +2299,81 @@ test('changing language inside the native player returns to that voice without o
  assert.ok(e.state.menu.items.some(i=>i.action==='language'&&i.title==='Мова: English'));
  assert.ok(e.state.menu.items.some(i=>i.action==='quality'&&i.title==='Якість: Найкраща'));
  assert.equal(e.state.menu.items.find(i=>i.group).group.language,'en');
+});
+
+function androidBridge(e){
+ const native=[],send=e.root.XMLHttpRequest.prototype.send;
+ e.root.AndroidJS={httpReq(){},openPlayer(){}};
+ e.root.Lampa.Android={httpReq(params,cb){
+  native.push(params);
+  send.call({url:params.url,native:true,headers:params.headers,onload(){
+   if(this.status===200)cb.complite(this.responseText);else cb.error({status:this.status});
+  }},params.post_data);
+ }};
+ return native;
+}
+test('Android recovers blocked WebView POST and plays selected UASerials quality via Lampa',()=>{
+ const e=multiSourceEnvironment(false,req=>{
+  if(!req.native && /uaserials\.my|hdvbua\.pro/.test(req.url)){req.status=0;req.onerror();return true;}
+ },{platform:'android',player:'inner'});
+ const calls=androidBridge(e);
+ e.instance.open(hailCard);
+ assert.ok(calls.length>=4);
+ assert.equal(calls[0].post_data.do,'search');
+ assert.ok(calls[0].post_data.story);
+ e.state.play('1080p');
+ assert.match(e.state.played.url,/hdvbua\.pro/);
+});
+test('Android KinoBase search can recover without Samsung sockets',()=>{
+ const e=kinoEnvironment({platform:'android',networkEndpoint:'/search?'});
+ const calls=androidBridge(e);
+ e.instance.open(kinoMovie);
+ assert.ok(calls.some(c=>c.url.includes('kinobase.org/search?')));
+ e.state.play('1080p');
+ assert.ok(e.state.played.url.includes('redcdn.org'));
+});
+test('Android torrents respect explicit launches and transcoding, store only actual external progress',()=>{
+ const e=environment({platform:'android',player:'inner'}),file=torrentEpisode(e);
+ androidBridge(e);
+ const {create,external}=e.state.playerEvents;
+ registerFiles(e,[file]);
+ e.root.Lampa.Torserver={gstWork:()=>false};
+ create({data:file});assert.equal(file.launch_player,undefined);
+ e.state.storage.faborn_ukr_android_torrent='external';
+ file.launch_player='inner';create({data:file});assert.equal(file.launch_player,'inner');
+ delete file.launch_player;
+ e.root.Lampa.Torserver.gstWork=()=>true;create({data:file});assert.equal(file.launch_player,undefined);
+ e.root.Lampa.Torserver.gstWork=()=>false;create({data:file});assert.equal(file.launch_player,'android');
+ external(file);file.timeline.handler(0,0,0);assert.equal(e.state.history.length,0);
+ file.timeline.handler(25,360,1440);
+ assert.equal(e.state.timelines['faborn-torrent|'+torrentHash+'|1'].time,360);
+ assert.equal(e.state.timelines['faborn|tmdb-tv-1668|1|1'].time,360);
+ assert.equal(e.state.storage['faborn_ukr_position_tmdb-tv-1668'].time,360);
+ assert.equal(e.state.history.length,1);
+});
+test('Android ignores responses after leaving the film and never retries explicit HTTP denials',()=>{
+ const e=multiSourceEnvironment(false,req=>{
+  if(req.url===uaserials.origin+'/'){req.status=0;req.onerror();return true;}
+ },{platform:'android'});
+ androidBridge(e);
+ const pending=[];
+ e.root.Lampa.Android.httpReq=(params,cb)=>pending.push(cb);
+ e.instance.open(hailCard);
+ assert.equal(pending.length,1);
+ e.state.menu.onBack();
+ const count=e.state.requests.length;
+ pending[0].complite(fixture('uaserials-hail-search.html'));
+ assert.equal(e.state.requests.length,count);
+ assert.equal(e.state.played,null);
+});
+test('Android external return cannot add progress to another profile',()=>{
+ const e=environment({platform:'android'}),file=torrentEpisode(e);
+ e.root.Lampa.Timeline.filename=()=>'first';
+ registerFiles(e,[file]);
+ e.state.playerEvents.create({data:file});
+ e.state.playerEvents.external(file);
+ e.root.Lampa.Timeline.filename=()=>'second';
+ file.timeline.handler(50,720,1440);
+ assert.equal(e.state.history.length,0);
+ assert.equal(e.state.storage['faborn_ukr_position_tmdb-tv-1668'],undefined);
 });
