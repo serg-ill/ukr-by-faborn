@@ -629,7 +629,7 @@ const embedHTML = `new Playerjs({id:'video',file:'${masterURL}',subtitle:'[Ук�
 const masterHTML = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=3840x1600\n2160/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x800\n1080/index.m3u8';
 const seriesPlaylist = '<div class="playlists-videos"><li data-file="https://ashdi.vip/vod/165929" data-voice="DniproFilm">Серія 1</li><li data-file="https://ashdi.vip/vod/166247" data-voice="DniproFilm">Серія 2</li><li data-file="https://ashdi.vip/vod/165949" data-voice="Uaflix">Серія 1</li></div>';
 function directEnvironment(config = {}) {
-    return environment({respond(req) {
+    return environment({platform:config.platform,respond(req) {
         if (config.intercept && config.intercept(req)) return;
         req.status = 200;
         if (req.url.includes('catalog.json')) req.responseText = JSON.stringify(catalog);
@@ -1034,8 +1034,8 @@ function kinoEnvironment(options={}) {
         }
         if(req.url.includes('catalog.json')) req.responseText=JSON.stringify({schema:1,titles:[]});
         else if(req.url.startsWith('https://kinobase.org/search?')) req.responseText=fixture('kinobase-search.html')+(options.secondCandidate?'<a href="/film/208162-documentary" title="Терминатор 2: документальний фільм (1991)">Документальний</a>':'');
-        else if(req.url.startsWith('https://kinobase.org/film/')) req.responseText=fixture('kinobase-movie.html');
-        else if(req.url.startsWith('https://kinobase.org/serial/')) req.responseText=fixture('kinobase-series.html');
+        else if(req.url.startsWith('https://kinobase.org/film/')) req.responseText=options.kinoPage || fixture('kinobase-movie.html');
+        else if(req.url.startsWith('https://kinobase.org/serial/')) req.responseText=options.kinoPage || fixture('kinobase-series.html');
         else if(req.url.startsWith('https://kinobase.org/static/')) req.responseText=data.source;
         else if(req.url.startsWith('https://kinobase.org/user_data?')) {
             req.responseText=data.encode(['AnonymousToken12345','1900000000','','','1'],true);
@@ -2376,4 +2376,108 @@ test('Android external return cannot add progress to another profile',()=>{
  file.timeline.handler(50,720,1440);
  assert.equal(e.state.history.length,0);
  assert.equal(e.state.storage['faborn_ukr_position_tmdb-tv-1668'],undefined);
+});
+for(const platform of ['android','tizen'])test(platform+' uses one Ukrainian TMDB lookup after misses and checks the original title before playback',()=>{
+ const card={id:670292,title:'Создатель',original_title:'The Creator',release_date:'2023-09-27',source:'tmdb'};
+ const urls=[],page='https://uaserials.my/8224-tvorec-2023.html';
+ const e=multiSourceEnvironment(false,req=>{
+  if(!/uaserials\.my|uafix\.net/.test(req.url))return;
+  if(!req.native){req.status=0;req.onerror();return true;}
+  urls.push(req.url);
+  req.status=200;
+  req.responseText='<h1>Пошук</h1>';
+  if(req.url===page)req.responseText=fixture('uaserials-hail.html').replaceAll('Проєкт Аве Марія','Творець').replaceAll('Project Hail Mary','The Creator').replaceAll('2026','2023');
+  else if(req.url.startsWith(uaserials.origin+'/') && new URL(req.url).searchParams.get('story')==='Творець'){
+   req.responseText+=['Archive','The Creator'].map((title,i)=>'<div class="short-cols"><a href="'+(i?page:'https://uaserials.my/1637-tvorec.html')+'"></a><div class="th-title">Творець</div><div class="th-title-oname">'+title+'</div></div>').join('');
+  }
+  req.onload();return true;
+ },{platform,player:platform==='android'?'inner':'tizen'});
+ if(platform==='android')androidBridge(e);
+ else {
+  const send=e.root.XMLHttpRequest.prototype.send;
+  e.root.FabornKinoSession=()=>({request(url,done,options){
+   assert.equal(options.metadata,true);
+   send.call({url,native:true,onload(){done(null,this.responseText,this.status);}},options.post);
+   return {abort(){}};
+  },cancel(){}});
+ }
+ let resolve,lookups=0;
+ e.root.Lampa.Api={sources:{tmdb:{get(path,params,cb){lookups++;assert.equal(path,'movie/670292');assert.equal(params.langs,'uk-UA');resolve=cb;}}}};
+ e.instance.open(card);assert.equal(lookups,1);
+ resolve({id:670292,title:'Творець'});
+ assert.ok(urls.includes(page));assert.ok(!urls.some(u=>u.includes('1637-tvorec')));
+ assert.ok(urls.some(u=>u.includes('uafix.net/search.html?') && new URL(u).searchParams.get('story')==='The Creator'));
+ e.state.play('1080p');assert.equal(e.state.played.card.id,card.id);
+});
+
+function rotatedKinoPage(series,tag){
+ const html=fixture(series?'kinobase-series.html':'kinobase-movie.html');
+ const id=series?246004:208161;
+ return html.replace(/<script>.*?<\/script>/,`<script type="text/javascript">
+ var MOVIE_URL = "fixture";
+ var COMMENTS_PAGES = 2;
+ var ${tag}A = "0123456789abcdef0123456789abcdef";
+ var ${tag}B = "FixturePlayerId12345";
+ var ${tag}C = ${id};
+ var _PageCheck1 = 444;
+ </script>`);
+}
+for(const platform of ['android','tizen'])for(const series of [false,true])test(platform+' KinoBase rotating field names reach 2160p for '+(series?'series':'movie'),()=>{
+ const e=kinoEnvironment({series,platform,kinoPage:rotatedKinoPage(series,series?'FirstVersion':'SecondVersion')});
+ e.instance.open(series?kinoSeries:kinoMovie);
+ const urls=e.state.requests.map(r=>new URL(r.url));
+ assert.equal(urls.find(u=>u.pathname==='/user_data').searchParams.get('cuid'),'0123456789abcdef0123456789abcdef');
+ assert.equal(urls.find(u=>u.pathname===(series?'/vod/246004':'/vod/208161')).searchParams.get('identifier'),'FixturePlayerId12345');
+ e.state.play('2160p');assert.match(e.state.played.url,/redcdn\.org\/2160\//);
+});
+test('KinoBase rejects unrelated, mixed, incomplete or ambiguous movie blocks',()=>{
+ const html=rotatedKinoPage(false,'Version');
+ for(const input of [html.replace('208161','208162'),html.replace('FixturePlayerId12345','short'),html.replace('var VersionB','</script><script>var VersionB'),html+html,html.replace('MOVIE_URL','UNRELATED')]){
+  assert.throws(()=>api.providerPage(input,'https://kinobase.org/film/208161-movie'),/прямого плеєра/);
+ }
+});
+for(const platform of ['android','tizen'])test(platform+' UAKino recognizes a challenge, keeps verified public references only and checks the playlist again',()=>{
+ let deny=false,offline=false;
+ const e=directEnvironment({platform,intercept(req){
+  if(deny && req.url==='https://uakino.best/ua/'){
+   req.status=403;req.responseText='<title>Just a moment...</title>';req.onload();return true;
+  }
+  if(offline && req.url===masterURL){req.status=404;req.onload();return true;}
+ }});
+ chooseDirect(e);
+ const {storage,requests}=e.state;
+ assert.ok(storage.faborn_ukr_ua_refs?.length);
+ assert.ok(!JSON.stringify(storage.faborn_ukr_ua_refs).includes('.m3u8'));
+ deny=true;
+ const start=requests.length;
+ chooseDirect(e);
+ const retried=requests.slice(start);
+ assert.equal(retried.filter(r=>r.url.startsWith('https://uakino.best/')).length,1);
+ assert.ok(retried.some(r=>r.url===masterURL));
+ assert.match(storage.faborn_ukr_source_status.join(' '),/403.*Cloudflare/);
+ assert.ok(e.state.menu.items.some(i=>i.group));
+ offline=true;chooseDirect(e);
+ assert.ok(!e.state.menu.items.some(i=>i.group));
+ offline=false;storage.faborn_ukr_ua_refs[0].at=0;chooseDirect(e);
+ assert.ok(!e.state.menu.items.some(i=>i.group));
+});
+for(const platform of ['android','tizen'])test(platform+' UAKino 403 without a challenge body does not assume Cloudflare or break other sources',()=>{
+ const e=multiSourceEnvironment(false,req=>{
+  if(req.url==='https://uakino.best/ua/'){
+   req.status=0;req.onerror();return true;
+  }
+ },{platform});
+ if(platform==='android'){
+  androidBridge(e);
+  e.root.Lampa.Android.httpReq=(params,cb)=>cb.error({status:403});
+ } else {
+  e.root.FabornKinoSession=()=>({request(url,done){
+   done(new Error('HTTP 403'),'Denied',403);return {abort(){}};
+  },cancel(){}});
+ }
+ e.instance.open(hailCard);
+ const msg=e.state.storage.faborn_ukr_source_status.find(s=>s.startsWith('UAKino:'));
+ assert.match(msg,/HTTP 403.*відхилив/);
+ assert.doesNotMatch(msg,/Cloudflare/);
+ e.state.play('1080p');assert.equal(e.state.played.faborn_source,'uaserials');
 });

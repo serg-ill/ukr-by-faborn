@@ -1,4 +1,4 @@
-/* Faborn 0.1.0-beta.63 — GitHub Pages edition. */
+/* Faborn 0.1.0-beta.64 — GitHub Pages edition. */
 (function (root, factory) {
     'use strict';
     if (typeof module === 'object' && module.exports) module.exports = factory;
@@ -8,7 +8,7 @@
     }
 }(typeof window !== 'undefined' ? window : this, function (root) {
     'use strict';
-    var VERSION = '0.1.0-beta.63';
+    var VERSION = '0.1.0-beta.64';
     var metadataDenied = '';
     var NAME = 'Faborn';
     var DEFAULT_PAGES = 'https://serg-ill.github.io/ukr-by-faborn/';
@@ -543,6 +543,7 @@
         return 'Ще не дивилися';
     }
     function androidApp() { return !!(L && L.Platform && L.Platform.is && L.Platform.is('android')); }
+    function samsungApp() { return !!(L && L.Platform && L.Platform.is && L.Platform.is('tizen') || /\bTizen[\s\/]/i.test(text(root.navigator && root.navigator.userAgent))); }
     function androidNetwork() { return androidApp() && L.Android && typeof L.Android.httpReq === 'function' && root.AndroidJS && typeof root.AndroidJS.httpReq === 'function'; }
     function customPlayerSelected() {
         if (androidApp()) return false;
@@ -680,7 +681,7 @@
         }
         req.onload = function () {
             if (req.status >= 200 && req.status < 300) done(null, req.responseText);
-            else done(req.status ? new Error('HTTP ' + req.status) : networkError('Мережа / CORS / TLS: HTTP-статус недоступний'));
+            else done(req.status ? new Error('HTTP ' + req.status) : networkError('Мережа / CORS / TLS: HTTP-статус недоступний'), req.status===403 && uakinoURL(url) ? req.responseText : '');
         };
         req.onerror = function () { done(networkError('Мережа / CORS / TLS: HTTP-статус недоступний')); };
         req.ontimeout = function () { done(networkError('Час очікування вичерпано')); };
@@ -1091,6 +1092,21 @@
         var year = parseInt(text(movie.release_date || movie.first_air_date).substr(0,4),10);
         return row.type === (tv ? 'tv' : 'movie') && (!year || !row.year || Math.abs(year-row.year) <= 1);
     }
+    // New pages rotate the field names with hs.js. Only accept the complete
+    // movie block and keep its values together, never mix unrelated scripts.
+    function kinoMovieFields(html,id) {
+        var blocks=/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, block, result;
+        var tail=/\bvar\s+COMMENTS_PAGES\s*=\s*\d+\s*;\s*var\s+[a-z]\w*\s*=\s*"([a-f\d]{32})"\s*;\s*var\s+[a-z]\w*\s*=\s*"([a-z\d]{20})"\s*;\s*var\s+[a-z]\w*\s*=\s*(\d+)\s*;\s*var\s+(_[a-z\d]+)\s*=\s*(\d+)\s*;\s*$/i;
+        while ((block=blocks.exec(html))) {
+            if (/\bsrc\s*=/i.test(block[1]) || !/\bvar\s+MOVIE_URL\s*=/.test(block[2])) continue;
+            var fields=tail.exec(block[2]);
+            if (!fields || fields[3]!==id) continue;
+            if (result) return null;
+            result={MOV_ID:id,PLAYER_CUID:fields[1],IDENTIFIER:fields[2]};
+            result[fields[4]]=Number(fields[5]);
+        }
+        return result;
+    }
     function kinoPage(html,url) {
         var id = /^https:\/\/kinobase\.org\/(film|serial)\/(\d+)-[^/?]+\/?$/.exec(url);
         if (!id || challenge(html)) throw new Error('Не отримано сторінку KinoBase.');
@@ -1101,6 +1117,9 @@
         while ((m = re.exec(html))) vars[m[1]] = m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : +m[4];
         var script = /["'](\/static\/js\/hs\.js\?v=(\d+))["']/i.exec(html);
         if (!h) throw new Error('KinoBase не підтвердив назву.');
+        if (script && !own(vars,'MOV_ID') && !own(vars,'PLAYER_CUID') && !own(vars,'IDENTIFIER')) {
+            vars=kinoMovieFields(html,id[2]) || {};
+        }
         if (!script || text(vars.MOV_ID) !== id[2] || !/^[a-z\d]{16,64}$/i.test(vars.PLAYER_CUID || '') || !/^[a-z\d]{8,80}$/i.test(vars.IDENTIFIER || '')) throw new Error('На цій сторінці KinoBase немає підтримуваного прямого плеєра.');
         return {id:'kinobase-'+id[2],title:plain(h[1]),originalTitle:fields['Название'] || '',year:parseInt(fields['Год'],10) || 0,type:id[1] === 'serial' ? 'tv' : 'movie',source:'kinobase',sourcePage:url,audioLanguage:'ru',voice:fields['Перевод'] || 'Російське озвучення',audioEvidence:'Мова та назва доріжки з плеєра KinoBase',releases:[],embeds:[],seasonPages:[],kino:{vars:vars,script:'https://kinobase.org'+script[1],version:script[2]}};
     }
@@ -1401,7 +1420,7 @@
                 complite:function(body){finish(null,body,200);},
                 error:function(response){
                     var status=Number(response && response.status) || 0;
-                    finish(new Error(status?'HTTP '+status:'Android · немає відповіді мережі'),'',status);
+                    finish(new Error(status?'HTTP '+status:'Android · немає відповіді мережі'),status===403 && uakinoURL(url) ? text(response.responseText) : '',status);
                 }
             });
         } catch(e) { if(complete)throw e; finish(new Error('Android · недоступний мережевий API'),'',0); }
@@ -1424,6 +1443,12 @@
             if (completed || cancelled || serial !== requestSerial) return;
             completed = true;
             var i = requests.indexOf(handle); if (i >= 0) requests.splice(i,1);
+            var check=host==='uakino.best' && challenge(text(body));
+            if (host==='uakino.best' && (status===403 || check)) {
+                if (session) session.uaDenied=true;
+                error=new Error(stage+(status===403?' · HTTP 403':'')+(check?' · сайт вимагає перевірку Cloudflare.':' · сайт відхилив запит.'));
+                body='';
+            }
             if (error && kino) {
                 // A 404 can mean a rejected anonymous player session, not a missing title.
                 // Keep the exact endpoint, but never include its session query parameters.
@@ -1444,9 +1469,8 @@
         function canRetry(error,status) {
             if (androidApp()) return android && error && error.fabornNetwork && !status && session && session === activeSession &&
                 (!kino || storage('kino_session','auto') !== 'direct' && /^(?:\/search$|\/(?:film|serial)\/)/.test(endpoint));
-            var samsung = L.Platform && L.Platform.is && L.Platform.is('tizen') || /\bTizen[\s\/]/i.test(text(root.navigator && root.navigator.userAgent));
             var capable = root.FabornKinoSession || root.Worker && root.WebAssembly && root.Blob && root.URL && root.URL.createObjectURL;
-            if (!error || !error.fabornNetwork || status || !session || session !== activeSession || session.nativeUnavailable || !samsung || !capable || ajax) return false;
+            if (!error || !error.fabornNetwork || status || !session || session !== activeSession || session.nativeUnavailable || !samsungApp() || !capable || ajax) return false;
             if (kino) return storage('kino_session','auto') !== 'direct' && /^(?:\/search$|\/(?:film|serial)\/)/.test(endpoint);
             return Boolean(providerFor(url) || embedURL(url) || mediaURL(url) && /\.m3u8(?:\?|$)/i.test(url));
         }
@@ -1627,15 +1651,89 @@
             if (season && !session.seasonPages.some(function (v) { return v.url === p.url; })) session.seasonPages.push({url:p.url,season:season,source:title.source || 'uakino'});
         });
     }
+    // A translated search key is only a hint. Verify each page against the
+    // original card so a different movie with the same translation cannot win.
+    function ukrainianSearchKey(session,serial,done) {
+        var movie=session.movie, tv=session.title.type==='tv', alt=movie.alternative_titles || {};
+        var rows=alt.titles || alt.results || [], tmdb=L.Api && L.Api.sources && L.Api.sources.tmdb;
+        if (session.ukSearchKey!==undefined) return done(session.ukSearchKey);
+        if (session.ukSearchWait) return session.ukSearchWait.push(done);
+        if (Array.isArray(rows)) {
+            for (var i=0;i<rows.length;i++) {
+                if (rows[i] && rows[i].iso_3166_1==='UA' && rows[i].title) return done(rows[i].title);
+            }
+        }
+        if (!tmdb || !tmdb.get || movie.source && movie.source!=='tmdb' || !/^\d+$/.test(text(movie.id))) return done('');
+        session.ukSearchWait=[done];
+        var timer=root.setTimeout(finish,2500);
+        function finish(card) {
+            if (!session.ukSearchWait || serial!==requestSerial || session!==activeSession) return;
+            root.clearTimeout(timer);
+            var wait=session.ukSearchWait;
+            session.ukSearchWait=null;
+            session.ukSearchKey=card && text(card.id)===text(movie.id) ? text(tv?card.name:card.title) : '';
+            wait.forEach(function(cb){cb(session.ukSearchKey);});
+        }
+        try { tmdb.get((tv?'tv/':'movie/')+movie.id,{langs:'uk-UA'},finish,function(){finish();}); }
+        catch(e) { if (!session.ukSearchWait) throw e; finish(); }
+    }
+    // Only retain public player references. Recheck the player and HLS before
+    // offering a cached entry. Never persist signed media URLs or cookies.
+    function uaKey(session) {
+        if (!(androidApp() || samsungApp()) || !/^tmdb-(movie|tv)-\d+$/.test(session.title.id) ||
+            session.movie.source && session.movie.source!=='tmdb' || !session.title.year) return '';
+        return [timelineOwner(),session.title.id,session.title.year,session.season,session.episode].join('|');
+    }
+    function uaRefs(key) {
+        var list=storage('ua_refs',[]), now=Date.now();
+        return Array.isArray(list) ? list.filter(function(r){
+            return r && (!key || r.key===key) && now>=r.at && now-r.at<7*86400000 &&
+                typeof r.voice==='string' && typeof r.lang==='string' && typeof r.track==='string' &&
+                uakinoURL(r.page) && pageID(r.page) && embedURL(r.embed) && !/[?#]/.test(r.page+r.embed);
+        }) : [];
+    }
+    function rememberUA(session,r,e) {
+        if (r.source!=='uakino' || e.uaSaved || !e.embed || !r.sourcePage || /[?#]/.test(r.sourcePage+e.embed)) return;
+        var key=uaKey(session);
+        if (!key || e.season!==session.season || e.episode!==session.episode) return;
+        var list=uaRefs().filter(function(row){return row.key!==key || row.voice!==r.voice || row.lang!==r.audioLanguage;});
+        list.unshift({key:key,at:Date.now(),page:r.sourcePage,embed:e.embed,voice:r.voice,track:e.voice || r.voice,lang:r.audioLanguage});
+        save('ua_refs',list.slice(0,40));
+    }
+    function restoreUA(session) {
+        var key=uaKey(session), count=0;
+        if (!key) return false;
+        uaRefs(key).forEach(function(row){
+            var title={id:'uakino-'+pageID(row.page)+'-saved-'+count,source:'uakino',sourcePage:row.page,releases:[]};
+            var r=newRelease(title,row.voice,row.lang);
+            r.episodes.push({id:r.id+'-s'+session.season+'e'+session.episode,season:session.season,episode:session.episode,
+                voice:row.track,embed:row.embed,state:'pending',uaSaved:true});
+            mergeTitle(session,title);
+            count++;
+        });
+        return count>0;
+    }
     function discoverProvider(serial,session,provider,done) {
         var movie = session.movie;
         var queries = unique([movie.title || movie.name,movie.original_title || movie.original_name].map(function (s) { return text(s).replace(/[«»“”"'’]/g,'').trim().substr(0,100); }));
         if (provider.id === 'kinobase') queries.reverse();
-        var index = 0;
+        var index = 0, localized=false, kino=provider.id==='kinobase';
+        var extendedSearch=(androidApp() || samsungApp()) && (provider.id==='uaserials' || provider.id==='uafix');
         function searchNext() {
+            if (serial!==requestSerial || session!==activeSession) return;
+            if (index >= queries.length && extendedSearch && !localized) {
+                localized=true;
+                return ukrainianSearchKey(session,serial,function(key){
+                    key=text(key).trim().substr(0,100);
+                    if (key && queries.indexOf(key)<0) queries.push(key);
+                    searchNext();
+                });
+            }
             if (index >= queries.length) return done('Назву не знайдено');
-            var query = queries[index++];
-            publicRequest(serial,provider.name+' · пошук',provider.origin+provider.search+(provider.id === 'kinobase' ? encodeURIComponent(query) : ''),function (err,body) {
+            var query = queries[index++], form='do=search&subaction=search&from_page=1&story='+encodeURIComponent(query);
+            var useGet=extendedSearch && (index>1 || localized);
+            var url=provider.origin+provider.search+(kino ? encodeURIComponent(query) : useGet ? '?'+form : '');
+            publicRequest(serial,provider.name+' · пошук',url,function (err,body) {
                 if (err) return done(err.message);
                 var results;
                 try { results = providerSearch(body,provider).filter(function (r) { return provider.id === 'kinobase' ? kinoCandidate(movie,r) : sameTitle(movie,r,false); }); } catch (e) { return done(e.message); }
@@ -1656,7 +1754,7 @@
                     if (!count && !transportError && index < queries.length && /не збігаються/.test(lastError)) return searchNext();
                     done(count ? 'Знайдено' : transportError || lastError || 'Немає підтримуваного плеєра');
                 });
-            },provider.id === 'kinobase' ? null : 'do=search&subaction=search&from_page=1&story='+encodeURIComponent(query));
+            },kino || useGet ? null : form);
         }
         searchNext();
     }
@@ -1727,7 +1825,11 @@
         if (!completed) requests.push(req);
         PROVIDERS.forEach(function (provider) {
             session.status[provider.id] = 'Очікування відповіді';
-            discoverProvider(serial,session,provider,function (status) { session.status[provider.id] = status; finished(); });
+            discoverProvider(serial,session,provider,function (status) {
+                if (provider.id==='uakino' && session.uaDenied && status!=='Знайдено' && restoreUA(session))
+                    status+=' Перевірка збережених плеєрів.';
+                session.status[provider.id] = status; finished();
+            });
         });
         // Only the new explicit beta opt-in can start the server-backed adapter.
         if (activeSession === session && !session.resumeLaunching && storage('uakinogo_beta','off') === 'on') startCardLab(session);
@@ -1848,6 +1950,7 @@
                     resolveEpisode(serial,session.title,task.release,task.episode,function (err) {
                         if (serial !== requestSerial) return;
                         if (err) { task.episode.error = err.message; task.episode.resolvedAt = 0; trace(sourceName(task.release.source)+' · потік',err.message); }
+                        else if (task.episode.resolvedAt) rememberUA(session,task.release,task.episode);
                         running--;
                         if (live && session.ready && !live.paint) live.paint = root.setTimeout(function () { live.paint=null;present(); },180);
                         pump();

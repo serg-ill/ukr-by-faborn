@@ -114,7 +114,8 @@ test('source fallback worker supports all search forms, public title pages, know
   s.send({type:'request',id:1,metadata:true,url,post});assert.equal(s.messages.at(-1).type,'response',url);
   assert.equal(s.urls.at(-1)[3],post);
  }
- for(const url of ['https://uakino.best/filmy/genre_comedy/42-film.html','https://uaserials.my/5-film.html','https://uafix.net/serials/show/season-01-episode-01/',
+ for(const url of ['https://uaserials.my/?'+post,'https://uafix.net/search.html?'+post,
+  'https://uakino.best/filmy/genre_comedy/42-film.html','https://uaserials.my/5-film.html','https://uafix.net/serials/show/season-01-episode-01/',
   'https://ashdi.vip/vod/3306','https://zetvideo.net/serial/123','https://hdvbua.pro/embed/123/abc','https://video.ashdi.vip/film/master.m3u8?token=x']){
   s.send({type:'request',id:2,metadata:true,url});assert.equal(s.messages.at(-1).type,'response',url);assert.equal(s.urls.at(-1)[3],'');
  }
