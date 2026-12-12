@@ -1,4 +1,4 @@
-/* Faborn 0.1.0-beta.64 — GitHub Pages edition. */
+/* Faborn 0.1.0-beta.65 — GitHub Pages edition. */
 (function (root, factory) {
     'use strict';
     if (typeof module === 'object' && module.exports) module.exports = factory;
@@ -8,7 +8,7 @@
     }
 }(typeof window !== 'undefined' ? window : this, function (root) {
     'use strict';
-    var VERSION = '0.1.0-beta.64';
+    var VERSION = '0.1.0-beta.65';
     var metadataDenied = '';
     var NAME = 'Faborn';
     var DEFAULT_PAGES = 'https://serg-ill.github.io/ukr-by-faborn/';
@@ -1250,7 +1250,7 @@
         (root.document.head || root.document.body).appendChild(node);
     }
     function kinoQuery(values) { return Object.keys(values).map(function (key) { return encodeURIComponent(key)+'='+encodeURIComponent(values[key]); }).join('&'); }
-    function kinoStreams(serial,title,done) {
+    function kinoStreams(serial,title,done,androidPage) {
         kinoReader(function (error,reader) {
             if (serial !== requestSerial) return;
             if (error) return done(error);
@@ -1280,8 +1280,8 @@
                             kinoTitleCache = {}; kinoTitleCache[title.sourcePage] = {title:title,time:Date.now()};
                             done(null,title);
                         } catch (e) { done(e); }
-                    });
-                });
+                    },null,false,null,androidPage);
+                },null,false,null,androidPage);
             }
             if (kinoProtocolCache && kinoProtocolCache.url === title.kino.script) return use(kinoProtocolCache.config);
             publicRequest(serial,'KinoBase · формат плеєра',title.kino.script,function (err,source) {
@@ -1398,11 +1398,33 @@
     }
     // Only called for provider URLs validated by publicRequest. Android owns
     // the native request, so cancel the callback even if the socket stays open.
-    function androidRequest(url,done,timeout,post,ajax,referer) {
+    // Lampa Android can return a JSON envelope or (older APKs) raw HTML.
+    // Keep only the anonymous movie cookie, scoped to this one lookup.
+    function androidKinoPage(body,page) {
+        var response=body;
+        if (typeof body==='string') {
+            if (!/^\s*\{/.test(body)) return body;
+            try { response=JSON.parse(body); } catch(ignore) { return body; }
+        }
+        if (!response || typeof response.body!=='string') return body;
+        if (response.currentUrl && response.currentUrl!==page.url) return response.body;
+        var headers=response.headers || {}, cookies=headers['set-cookie'] || headers['Set-Cookie'] || [];
+        if (!Array.isArray(cookies)) cookies=[cookies];
+        cookies.forEach(function(value){
+            var pair=/^\s*(kv_ps=[^\s;,\x00-\x1f\x7f]{1,2048})(?:;|$)/.exec(text(value));
+            if (pair) page.cookie=pair[1];
+        });
+        return response.body;
+    }
+    function androidRequest(url,done,timeout,post,ajax,referer,androidPage) {
         var complete=false, params={url:url,dataType:'text',timeout:timeout,headers:{}};
+        var readPage=androidPage && url===androidPage.url && /^https:\/\/kinobase\.org\/(film|serial)\//.test(url);
+        if (readPage) params.returnHeaders=true;
+        else if (androidPage && androidPage.cookie && /^https:\/\/kinobase\.org\/(user_data|vod\/\d+)\?/.test(url))
+            params.headers.Cookie=androidPage.cookie;
         function finish(error,body,status) {
             if (complete) return;
-            complete=true; root.clearTimeout(timer); done(error,body,status);
+            complete=true; root.clearTimeout(timer); done(error,!error && readPage ? androidKinoPage(body,androidPage) : body,status);
         }
         var timer=root.setTimeout(function(){finish(new Error('Android · час очікування вичерпано'),'',0);},timeout);
         if (referer) params.headers.Referer=referer;
@@ -1426,7 +1448,7 @@
         } catch(e) { if(complete)throw e; finish(new Error('Android · недоступний мережевий API'),'',0); }
         return {abort:function(){complete=true;root.clearTimeout(timer);}};
     }
-    function publicRequest(serial, stage, url, callback, post, ajax, referer) {
+    function publicRequest(serial, stage, url, callback, post, ajax, referer, androidPage) {
         if (serial !== requestSerial) return;
         if (!providerFor(url) && !embedURL(url) && !mediaURL(url)) return callback(new Error('Непідтримувана адреса джерела.'));
         var completed = false, cancelled = false, req, attempt = 0, session = activeSession;
@@ -1497,7 +1519,7 @@
                     save('source_transport',session.sourceTransport);
                 }
                 finish(error,body,status);
-            },12000,post,ajax,referer);
+            },12000,post,ajax,referer,androidPage);
             if (ticket === attempt && !completed && !cancelled) req = current;
             else if (cancelled && current && current.abort) current.abort();
         }
@@ -1572,7 +1594,8 @@
             } catch(ignore) { finish(new Error('UAFix: не вдалося надіслати запит серверу.')); }
         },null,false,sourcePage);
     }
-    function getTitle(serial, provider, movie, url, done) {
+    function getTitle(serial, provider, movie, url, done, retried) {
+        var androidPage=provider.id==='kinobase' && androidApp() ? {url:url} : null;
         publicRequest(serial,provider.name+' · сторінка',url,function (err,body) {
             if (err) return done(err);
             var title, playerError;
@@ -1586,12 +1609,16 @@
             });
             if (provider.id === 'kinobase') return kinoStreams(serial,title,function (error,resolved) {
                 var session = activeSession;
-                if (!error || !error.kinoSession || !session || session.kinoNative || storage('kino_session','auto') === 'direct') return done(error,resolved);
+                if (androidPage && session && session.kinoNative) {
+                    save('kino_transport','Android · '+(retried?'повтор · ':'')+(androidPage.cookie?'сесію отримано':'без cookie у відповіді'));
+                    androidPage.cookie='';
+                }
+                if (!error || !error.kinoSession || !session || retried || session.kinoNative && !androidPage || storage('kino_session','auto') === 'direct') return done(error,resolved);
                 if (androidApp()) {
                     if (!androidNetwork()) return done(error);
                     session.kinoNative=true;
                     save('kino_transport','Android · нова сесія');
-                    return getTitle(serial,provider,movie,url,done);
+                    return getTitle(serial,provider,movie,url,done,true);
                 }
                 if (!root.FabornKinoSession && (!root.Worker || !root.WebAssembly)) {
                     error.message += ' Адаптер сесії Samsung у цьому застосунку недоступний.';
@@ -1604,7 +1631,7 @@
                 save('kino_transport',/HTTP 404/.test(error.message) ? 'Samsung · повтор після /user_data HTTP 404' : 'Samsung · нова сесія після мережевої помилки');
                 trace('KinoBase · сесія','Повтор через Samsung');
                 getTitle(serial,provider,movie,url,done);
-            });
+            },androidPage);
             function expand() {
                 parallel(title.embeds,2,function (embed,next) {
                     providerPlayer(serial,provider.id,url,title,embed,provider.name+' · сезони й озвучення',function (error,html) {
@@ -1636,7 +1663,7 @@
                     expand();
                 },null,true);
             } else expand();
-        });
+        },null,false,null,androidPage);
     }
     function mergeTitle(session, title) {
         title.releases.forEach(function (r) {
@@ -2815,6 +2842,8 @@
             if (!next.url) return fail(new Error('Джерело не віддало вибрану якість.'));
             clearPlaybackWatch();
             voiceSwitch = null;
+            androidPicture=null;
+            if (data.faborn_picture_retry) { delete data.hls_type; delete data.faborn_picture_retry; }
             L.PlayerVideo.destroy(true);
             ['url','faborn_url','faborn_episode','faborn_release','faborn_quality','faborn_segments','faborn_source','faborn_voice','faborn_language','faborn_owner','quality','title','voice_name'].forEach(function (key) { data[key] = next[key]; });
             data.quality_switched = quality;
@@ -3016,6 +3045,71 @@
             kinoPlaybackStatus(state,'помилка перемикання адреси');
             // An adapter exception is not proof that another server would fix it.
             playbackProblem('Не вдалося перемкнути адресу KinoBase: '+text(error.message),data);
+        }
+        return true;
+    }
+    // Audio-only playback also fires loadeddata and timeupdate. Count actual
+    // playing time, not elapsed wall time during buffering, pause or seeks.
+    var androidPicture=null;
+    function checkAndroidPicture(event) {
+        var probe=androidPicture, data=probe.data, player=L.PlayerVideo;
+        if (!event || !(event.current>0) || voiceSwitch || voiceResume || restartPending ||
+            !L.Player.playdata || L.Player.playdata()!==data || !player.video || !player.url || !player.destroy) return;
+        var video=player.video(), time=+event.current;
+        if (!video || video.paused || video.seeking || root.document.hidden || data.timeline && data.timeline.waiting_for_user) {
+            probe.last=null; return;
+        }
+        if (!probe.video) {
+            probe.video=video;
+            if (video.requestVideoFrameCallback) {
+                try {
+                    video.requestVideoFrameCallback(function(){probe.frame=true;});
+                    probe.observing=true;
+                } catch(ignore) {}
+            }
+        }
+        if (probe.video!==video) { androidPicture=null;return; }
+        var width=video.videoWidth, height=video.videoHeight, frames=video.webkitDecodedFrameCount;
+        try {
+            if (video.getVideoPlaybackQuality) {
+                var quality=video.getVideoPlaybackQuality();
+                frames=quality.totalVideoFrames-(quality.droppedVideoFrames || 0);
+            }
+        } catch(ignore) {}
+        var mse=/^blob:/.test(video.currentSrc || video.src || ''), mode=mse?'HLS.js':'нативний HLS';
+        if (probe.frame || frames>0 || width>0 && height>0 && !(probe.observing && frames===0)) {
+            androidPicture=null;
+            save('android_picture','UAFix · '+(probe.retried?'після повтору · ':'')+mode+' · '+width+'×'+height+(probe.frame || frames>0?' · є кадри':' · визначено розмір'));
+            return;
+        }
+        if (probe.last!==null && time>probe.last && time-probe.last<=2) probe.played+=time-probe.last;
+        probe.last=time;
+        if (probe.played<5) return;
+        androidPicture=null;
+        if (!(width===0 && height===0 || probe.observing && frames===0)) return;
+        var reason='UAFix · '+mode+' · за 5 с немає підтверджених кадрів';
+        save('android_picture',reason);
+        if (probe.retried || !mediaURL(data.faborn_url) || !/\.m3u8(?:\?|$)/i.test(data.faborn_url)) return;
+        var next=mse?'native':'hlsjs';
+        if (mse && !(video.canPlayType && video.canPlayType('application/vnd.apple.mpegurl'))) return;
+        if (!mse && !(root.Hls && root.Hls.isSupported && root.Hls.isSupported())) return;
+        var pending={data:data,time:time,paused:false,stopRecording:data.timeline && data.timeline.stop_recording};
+        if (data.timeline) data.timeline.stop_recording=true;
+        voiceResume=pending;
+        try {
+            player.destroy(true);
+            data.hls_type=next; data.faborn_picture_retry=true;
+            if (data.timeline) { data.timeline.time=time; data.timeline.continued=true; }
+            watchPlayback(data);
+            androidPicture={data:data,last:null,played:0,retried:true};
+            save('android_picture',reason+' · повтор через '+next);
+            player.url(data.faborn_url,true);
+            watchNativeError(data);
+        } catch(error) {
+            androidPicture=null;
+            cancelVoiceSwitch();
+            watchPlayback(data);
+            playbackProblem('Не вдалося перемкнути HLS на Android',data);
         }
         return true;
     }
@@ -3467,6 +3561,7 @@
             if (androidApp()) {
                 lines.push('Android · запити джерел: '+(androidNetwork()?'доступні':'лише WebView'));
                 lines.push('Торренти · плеєр Lampa: '+(L.Storage.field && L.Storage.field('player_torrent') || 'невідомо'));
+                if (storage('android_picture','')) lines.push('Android · остання перевірка відео: '+storage('android_picture',''));
                 lines.push('Android · прогрес: '+storage('android_progress','ще немає даних'));
             } else lines.push('Плеєр Faborn: '+(storage('player','auto')==='auto' ? 'Автоматично · AVPlay / Alloha: браузерний HLS' : storage('player','auto')==='beta' ? 'Faborn Player · бета ('+(storage('beta_engine','avplay')==='mse' ? 'Браузерний HLS / MSE' : 'прямий AVPlay')+')' : 'Lampa'));
             var mediaSource=root.MediaSource || root.WebKitMediaSource;
@@ -3973,6 +4068,7 @@
             L.Player.listener.follow('start', function (data) {
                 // Lampa applies its global quality preference before this event. Preserve the explicit selection only for our streams.
                 clearPlaybackWatch();
+                androidPicture=androidApp() && data && data.faborn_source==='uafix' && !data.torrent_hash ? {data:data,last:null,played:0} : null;
                 kinoRecovery = null;
                 cancelRestart();
                 cancelVoiceSwitch();
@@ -3990,6 +4086,7 @@
             });
             L.Player.listener.follow('ready', function (data) { watchNativeError(data); mountRestartButton(data); });
             L.Player.listener.follow('destroy', function () {
+                androidPicture=null;
                 if (playbackQueue && !playbackQueue.transition) { playbackQueue.closed=true;playbackQueue.serial++;playbackQueue.loading=false;cancelPending(); }
                 cancelRestart(); cancelVoiceSwitch(); playerVoiceContext = null; clearPlaybackWatch(); kinoRecovery = null; finishHistory();
             });
@@ -3997,6 +4094,7 @@
         if (L.PlayerPanel && L.PlayerPanel.listener) L.PlayerPanel.listener.follow('quality',function (event) {
             var context = playerVoiceContext;
             if (!context || !event || L.Player.playdata() !== context.data) return;
+            androidPicture=null;
             context.data.faborn_quality = event.name; context.data.faborn_url = event.url;
             rememberQuality(context.catalog.session,event.name);
             kinoRecovery = null;
@@ -4011,6 +4109,7 @@
             L.PlayerVideo.listener.follow('loadeddata', function () { playbackStarted(); resumePlayerVoice(); });
             L.PlayerVideo.listener.follow('pause', function () { savePlaybackProgress(true); });
             L.PlayerVideo.listener.follow('timeupdate', function (event) {
+                if (androidPicture && checkAndroidPicture(event)) return;
                 confirmRestart(event);
                 resumePlayerVoice();
                 if (watchedPlayback && event && event.current > 0) playbackStarted();

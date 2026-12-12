@@ -1631,7 +1631,7 @@ function uafixRefererEnvironment(options={}) {
  const page='https://uafix.net/films/oppengejmer/',embed='https://zetvideo.net/vod/19767',master='https://zetvideo.net/vid/fixture/hls/index.m3u8';
  const playerHtml='new Playerjs({file:"'+master+'"})';
  const movie={title:'Оппенгеймер',original_title:'Oppenheimer',release_date:'2023-07-19'};
- const env=environment({storage:{faborn_ukr_uakinogo_beta:'on',faborn_ukr_uakinogo_server:'http://192.168.88.191:8789',...options.storage},respond(req){
+ const env=environment({platform:options.platform,player:options.player,storage:{faborn_ukr_uakinogo_beta:'on',faborn_ukr_uakinogo_server:'http://192.168.88.191:8789',...options.storage},respond(req){
   if(options.intercept && options.intercept(req))return;
   req.status=200;
   if(req.url.includes('catalog.json'))req.responseText=JSON.stringify(catalog);
@@ -2480,4 +2480,78 @@ for(const platform of ['android','tizen'])test(platform+' UAKino 403 without a c
  assert.match(msg,/HTTP 403.*відхилив/);
  assert.doesNotMatch(msg,/Cloudflare/);
  e.state.play('1080p');assert.equal(e.state.played.faborn_source,'uaserials');
+});
+
+function androidUAFixVideo(platform='android'){
+ const e=voicePlayer(uafixRefererEnvironment({platform,player:platform==='android'?'inner':'tizen',direct:true,storage:{faborn_ukr_uakinogo_beta:'off'}}));
+ e.root.Hls={isSupported:()=>true};
+ e.instance.open(e.movie);e.state.play('1080p');
+ Object.assign(e.state.nativeVideo,{videoWidth:0,videoHeight:0,currentSrc:'blob:video',canPlayType:()=> 'maybe'});
+ return e;
+}
+for(const mse of [true,false])test('Android UAFix audio without picture switches HLS once and resumes the same quality '+mse,()=>{
+ const e=androidUAFixVideo(),s=e.state,url=s.played.url;
+ if(!mse)s.nativeVideo.currentSrc=url;
+ for(let i=100;i<105;i++)s.progress(i,1440);
+ assert.equal(s.videoDestroyed,undefined);
+ s.progress(105,1440);
+ assert.equal(s.videoDestroyed,1);assert.equal(s.played.hls_type,mse?'native':'hlsjs');
+ assert.equal(s.changedURL,url);assert.equal(s.played.faborn_quality,'1080p');
+ s.videoEvents.loadeddata();assert.equal(s.seeked,105);
+ for(let i=106;i<116;i++)s.progress(i,1440);
+ assert.equal(s.videoDestroyed,1);
+ assert.equal(s.storage.player_hls_method,undefined);
+});
+test('Android UAFix does not restart on pause, seek, visible frames, exit or unsupported fallback',()=>{
+ for(const mode of ['pause','seek','frame','exit','unsupported','tizen']){
+  const e=androidUAFixVideo(mode==='tizen'?'tizen':'android'),s=e.state;
+  if(mode==='pause')s.nativeVideo.paused=true;
+  if(mode==='unsupported')s.nativeVideo.canPlayType=()=>'';
+  if(mode==='frame')s.nativeVideo.requestVideoFrameCallback=cb=>cb();
+  if(mode==='exit')e.root.Lampa.Player.close();
+  for(let i=1;i<=9;i++)s.videoEvents.timeupdate({current:mode==='seek'?i*40:i,duration:1440});
+  assert.equal(s.videoDestroyed,undefined,mode);
+ }
+});
+
+test('Android KinoBase renews one rejected native session and isolates each anonymous movie cookie',()=>{
+ const e=kinoEnvironment({platform:'android',networkEndpoint:'/search?'});
+ const native=androidBridge(e),bridge=e.root.Lampa.Android.httpReq;
+ let pages=0,sessions=0;
+ e.root.Lampa.Android.httpReq=(p,cb)=>{
+  const path=new URL(p.url).pathname;
+  if(path.startsWith('/film/')){
+   assert.equal(p.returnHeaders,true);
+   assert.equal(p.headers.Cookie,undefined);
+   const cookie='kv_ps=page'+(++pages);
+   return bridge(p,{...cb,complite:body=>cb.complite(JSON.stringify({body,currentUrl:p.url,headers:{'set-cookie':['unrelated=ignore',cookie+'; Path=/; HttpOnly']}}))});
+  }
+  if(path==='/user_data'){
+   assert.equal(p.headers.Cookie,'kv_ps=page'+(++sessions));
+   if(sessions===1)return cb.error({status:404});
+  }else if(path.startsWith('/vod/')) assert.equal(p.headers.Cookie,'kv_ps=page2');
+  else assert.equal(p.headers.Cookie,undefined);
+  bridge(p,cb);
+ };
+ e.instance.open(kinoMovie);
+ assert.equal(pages,2);assert.equal(sessions,2);
+ assert.ok(native.some(p=>p.url.includes('/vod/')));
+ e.state.play('1080p');
+ assert.doesNotMatch(JSON.stringify(e.state.storage),/kv_ps|unrelated=ignore/);
+ assert.match(e.state.storage.faborn_ukr_kino_transport,/повтор.*сесію отримано/);
+});
+test('Android KinoBase stops after one retry on older bridges or mismatched responses',()=>{
+ for(const legacy of [true,false]){
+  const e=kinoEnvironment({platform:'android',networkEndpoint:'/search?'});
+  androidBridge(e);const bridge=e.root.Lampa.Android.httpReq;
+  let attempts=0;
+  e.root.Lampa.Android.httpReq=(p,cb)=>{
+   assert.equal(p.headers.Cookie,undefined);
+   if(p.returnHeaders && !legacy)return bridge(p,{...cb,complite:body=>cb.complite({body,currentUrl:'https://example.org/',headers:{'set-cookie':['kv_ps=invalid']}})});
+   if(p.url.includes('/user_data?')){attempts++;return cb.error({status:404});}
+   bridge(p,cb);
+  };
+  e.instance.open(kinoMovie);assert.equal(attempts,2);
+  assert.match(e.state.storage.faborn_ukr_kino_transport,/без cookie/);
+ }
 });
