@@ -2588,3 +2588,29 @@ test('LG UAFix hands off online video to Lampa',()=>{
  e.instance.open(e.movie);e.state.play('1080p');
  assert.equal(e.state.played.launch_player,'inner');
 });
+
+for(const event of [
+ {error:'details [bufferStalledError] fatal [false]',fatal:false},
+ {error:'details [bufferStalledError] fatal [false]'},
+ {error:'details [fragLoadError] fatal [false]',fatal:false}
+])test('LG keeps playback alive after a recoverable HLS event '+JSON.stringify(event),()=>{
+ const e=multiSourceEnvironment(false,null,{platform:'webos',player:'inner',unsetPlayer:true});
+ e.instance.open(hailCard);e.state.play('1080p');
+ const s=e.state,first=s.played;
+ s.videoEvents.error(event);
+ for(const timer of Object.values(s.timers))if(timer.ms===0)s.fireTimer(0);
+ assert.equal(s.played,first);
+ assert.ok(Object.values(s.timers).some(t=>t.ms===45000));
+ s.progress(3,7200);
+ assert.ok(!Object.values(s.timers).some(t=>t.ms===45000));
+ assert.equal(s.storage.faborn_ukr_last_error,'');
+});
+test('LG still handles an explicit fatal error after a stall',()=>{
+ const e=multiSourceEnvironment(false,null,{platform:'webos',player:'inner'});
+ e.instance.open(hailCard);e.state.play('1080p');
+ const s=e.state;
+ s.videoEvents.error({error:'details [bufferStalledError] fatal [false]',fatal:false});
+ s.videoEvents.error({error:'details [fragLoadError] fatal [true]',fatal:true});
+ s.fireTimer(0);
+ assert.equal(s.closed,true);assert.match(s.storage.faborn_ukr_last_error,/fragLoadError/);
+});

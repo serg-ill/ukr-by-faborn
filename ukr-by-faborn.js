@@ -1,4 +1,4 @@
-/* Faborn 0.1.0-beta.66 — GitHub Pages edition. */
+/* Faborn 0.1.0-beta.67 — GitHub Pages edition. */
 (function (root, factory) {
     'use strict';
     if (typeof module === 'object' && module.exports) module.exports = factory;
@@ -8,7 +8,7 @@
     }
 }(typeof window !== 'undefined' ? window : this, function (root) {
     'use strict';
-    var VERSION = '0.1.0-beta.66';
+    var VERSION = '0.1.0-beta.67';
     var metadataDenied = '';
     var NAME = 'Faborn';
     var DEFAULT_PAGES = 'https://serg-ill.github.io/ukr-by-faborn/';
@@ -3190,6 +3190,12 @@
             if (!recoverKinoConnection(data,message)) playbackProblem(message,data);
         }, 45000);
     }
+    function recoverablePlayerEvent(event) {
+        if (!event) return false;
+        // Lampa forwards HLS warnings on the same channel as fatal errors.
+        if (typeof event.fatal === 'boolean') return !event.fatal;
+        return /^details \[\w+\] fatal \[false\]$/i.test(text(event.error || event));
+    }
     function playbackError(event, data) {
         if (!data || watchedPlayback !== data || !event || voiceSwitch) return;
         var run = playbackWatchSerial;
@@ -3209,7 +3215,7 @@
             var video = L.PlayerVideo.video();
             // Lampa's Tizen adapter puts the native error in event.error, not video.error.
             // Its own listener is destroyed together with this video object.
-            if (video && video.addEventListener) video.addEventListener('error', function (event) { if (run === playbackWatchSerial) playbackError(event, data); });
+            if (video && video.addEventListener) video.addEventListener('error', function (event) { if (run === playbackWatchSerial && !recoverablePlayerEvent(event)) playbackError(event, data); });
         } catch (ignore) { /* The startup timeout still covers an unavailable adapter. */ }
     }
     function launch(movie,catalog,title,release,episode,preference,fromStart) {
@@ -4160,6 +4166,7 @@
                 queueEnded();
             });
             L.PlayerVideo.listener.follow('error', function (event) {
+                if (recoverablePlayerEvent(event)) return;
                 cancelRestart();
                 playbackError(event, watchedPlayback);
             });
