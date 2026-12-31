@@ -1,4 +1,4 @@
-/* Faborn 0.1.0-beta.65 — GitHub Pages edition. */
+/* Faborn 0.1.0-beta.66 — GitHub Pages edition. */
 (function (root, factory) {
     'use strict';
     if (typeof module === 'object' && module.exports) module.exports = factory;
@@ -8,7 +8,7 @@
     }
 }(typeof window !== 'undefined' ? window : this, function (root) {
     'use strict';
-    var VERSION = '0.1.0-beta.65';
+    var VERSION = '0.1.0-beta.66';
     var metadataDenied = '';
     var NAME = 'Faborn';
     var DEFAULT_PAGES = 'https://serg-ill.github.io/ukr-by-faborn/';
@@ -543,10 +543,24 @@
         return 'Ще не дивилися';
     }
     function androidApp() { return !!(L && L.Platform && L.Platform.is && L.Platform.is('android')); }
+    function lgApp() {
+        if (L && L.Platform && L.Platform.is && L.Platform.is('webos')) return true;
+        return !!(root.webOS && root.webOS.platform && root.webOS.platform.tv ||
+            /\bweb[0o]s(?:\.tv|[\s/;])/i.test(text(root.navigator && root.navigator.userAgent)));
+    }
+    function lgSystemAvailable() {
+        return !!(L.Platform && L.Platform.is && L.Platform.is('webos') &&
+            root.webOS && root.webOS.service && typeof root.webOS.service.request==='function');
+    }
+    function lgPlayer() {
+        var choice=storage('lg_player','lampa');
+        if (choice==='lampa') choice=L.Storage.field && L.Storage.field('player');
+        return choice==='webos' && lgSystemAvailable() ? 'webos' : 'inner';
+    }
     function samsungApp() { return !!(L && L.Platform && L.Platform.is && L.Platform.is('tizen') || /\bTizen[\s\/]/i.test(text(root.navigator && root.navigator.userAgent))); }
     function androidNetwork() { return androidApp() && L.Android && typeof L.Android.httpReq === 'function' && root.AndroidJS && typeof root.AndroidJS.httpReq === 'function'; }
     function customPlayerSelected() {
-        if (androidApp()) return false;
+        if (androidApp() || lgApp()) return false;
         var selected=storage('player','auto');
         return selected==='beta' || selected==='auto';
     }
@@ -1620,6 +1634,7 @@
                     save('kino_transport','Android · нова сесія');
                     return getTitle(serial,provider,movie,url,done,true);
                 }
+                if (lgApp()) return done(error);
                 if (!root.FabornKinoSession && (!root.Worker || !root.WebAssembly)) {
                     error.message += ' Адаптер сесії Samsung у цьому застосунку недоступний.';
                     return done(error);
@@ -1707,7 +1722,7 @@
     // Only retain public player references. Recheck the player and HLS before
     // offering a cached entry. Never persist signed media URLs or cookies.
     function uaKey(session) {
-        if (!(androidApp() || samsungApp()) || !/^tmdb-(movie|tv)-\d+$/.test(session.title.id) ||
+        if (!(androidApp() || samsungApp() || lgApp()) || !/^tmdb-(movie|tv)-\d+$/.test(session.title.id) ||
             session.movie.source && session.movie.source!=='tmdb' || !session.title.year) return '';
         return [timelineOwner(),session.title.id,session.title.year,session.season,session.episode].join('|');
     }
@@ -1745,7 +1760,7 @@
         var queries = unique([movie.title || movie.name,movie.original_title || movie.original_name].map(function (s) { return text(s).replace(/[«»“”"'’]/g,'').trim().substr(0,100); }));
         if (provider.id === 'kinobase') queries.reverse();
         var index = 0, localized=false, kino=provider.id==='kinobase';
-        var extendedSearch=(androidApp() || samsungApp()) && (provider.id==='uaserials' || provider.id==='uafix');
+        var extendedSearch=(androidApp() || samsungApp() || lgApp()) && (provider.id==='uaserials' || provider.id==='uafix');
         function searchNext() {
             if (serial!==requestSerial || session!==activeSession) return;
             if (index >= queries.length && extendedSearch && !localized) {
@@ -2738,6 +2753,12 @@
             season: episode.season, episode: episode.episode, voice_name: voice,
             isonline: true
         };
+        if (lgApp()) {
+            result.launch_player=lgPlayer();
+            // Lampa resolves quality before dispatch. The external webOS player
+            // skips Player.start, so hand it only the URL the viewer chose.
+            if (result.launch_player==='webos') delete result.quality;
+        }
         var subtitles = subtitlesFrom(episode.subtitles || []);
         // An empty customSubs array in Lampa masks the native Tizen textTracks.
         if (subtitles.length) result.subtitles = subtitles.map(function (s,index) { return {index:index,label:s.label,language:s.language,url:s.url}; });
@@ -2949,6 +2970,7 @@
         save('kino_playback',state.quality+' · '+hosts.join(' → ')+' · '+stage);
     }
     function captureNativeState() {
+        if (lgApp()) return;
         try {
             var player=root.webapis && root.webapis.avplay;
             var state=player && player.getState && player.getState();
@@ -3162,7 +3184,7 @@
             if (found.title.type !== 'tv') save('autoplay_status','');
         }
         if (state) kinoPlaybackStatus(state,'підключення'); else save('kino_playback','');
-        armLegacy4k(data,state);
+        if (!lgApp()) armLegacy4k(data,state);
         playbackTimer = root.setTimeout(function () {
             var message='Плеєр не почав відтворення за 45 секунд. Посилання могло змінитися або телевізор не зміг відкрити цей потік.';
             if (!recoverKinoConnection(data,message)) playbackProblem(message,data);
@@ -3197,7 +3219,7 @@
         if (custom && (!isTizen || !root.webapis || !root.webapis.avplay)) {
             return select('Faborn Player · бета', [{title:'Потрібен Samsung із доступним AVPlay',subtitle:'У цій збірці AVPlay недоступний. Плеєр можна змінити в налаштуваннях Faborn.'}],function () { renderSources(session); },function () { renderSources(session); });
         }
-        if (!androidApp() && (!isTizen || !custom && L.Storage.field && L.Storage.field('player') !== 'tizen')) {
+        if (!androidApp() && !lgApp() && (!isTizen || !custom && L.Storage.field && L.Storage.field('player') !== 'tizen')) {
             return select('Потрібен плеєр Tizen', [{title:'Lampa → Налаштування → Плеєр → Tizen',subtitle:'Потік відтворюється штатним плеєром телевізора.'}],function () { renderSources(session); },function () { renderSources(session); });
         }
         if (!episode.resolvedAt || Date.now()-episode.resolvedAt > 60000) return resolveDirect(movie,catalog,title,release,episode,function () { launch(movie,catalog,title,release,episode,preference,fromStart); });
@@ -3347,14 +3369,23 @@
         var data = playData(movie,title,release,episode,preference);
         // Android external launch skips Player.start, where we normally restore the selected URL.
         if (androidApp() && L.Storage.field && L.Storage.field('player')==='android') delete data.quality;
-        if (fromStart) data.faborn_from_start = true;
+        if (fromStart && data.launch_player==='webos') {
+            // External launch reads the initial position directly. Leave saved history intact.
+            data.timeline={time:0,percent:0,duration:0};
+        } else if (fromStart) data.faborn_from_start = true;
         setPlayerVoices(data,movie,catalog,title,release,episode);
         playbackContext = {movie:movie,catalog:catalog};
         save('last_launch',title.title+' · '+preference+' · '+sourceName(release.source)+' · '+release.voice+' · передано плеєру');
         save('last_' + title.id,episode.id);
         if (catalog.direct) trace('Плеєр Lampa','передано ' + preference);
-        prepareEpisodeQueue(movie,catalog,title,release,episode,data,preference);
-        L.Player.play(data);
+        var lgMode=lgApp() && data.launch_player;
+        if (lgMode!=='webos') prepareEpisodeQueue(movie,catalog,title,release,episode,data,preference);
+        else if (playbackQueue) { playbackQueue.closed=true; playbackQueue.serial++; playbackQueue=null; }
+        // Lampa retains runas across external launches. Scope it to this dispatch.
+        if (lgMode && typeof L.Player.runas==='function') {
+            L.Player.runas(lgMode);
+            try { L.Player.play(data); } finally { L.Player.runas(''); }
+        } else L.Player.play(data);
     }
     function ensureBetaPlayer(done,mode) {
         mode=mode || {engine:storage('beta_engine','avplay')};
@@ -3563,25 +3594,30 @@
                 lines.push('Торренти · плеєр Lampa: '+(L.Storage.field && L.Storage.field('player_torrent') || 'невідомо'));
                 if (storage('android_picture','')) lines.push('Android · остання перевірка відео: '+storage('android_picture',''));
                 lines.push('Android · прогрес: '+storage('android_progress','ще немає даних'));
+            } else if (lgApp()) {
+                lines.push('LG webOS · плеєр Faborn: '+(lgPlayer()==='webos'?'Системний webOS':'Вбудований Lampa'));
+                lines.push('Запуск системного плеєра LG: '+(lgSystemAvailable()?'доступний':'недоступний у цій збірці'));
             } else lines.push('Плеєр Faborn: '+(storage('player','auto')==='auto' ? 'Автоматично · AVPlay / Alloha: браузерний HLS' : storage('player','auto')==='beta' ? 'Faborn Player · бета ('+(storage('beta_engine','avplay')==='mse' ? 'Браузерний HLS / MSE' : 'прямий AVPlay')+')' : 'Lampa'));
             var mediaSource=root.MediaSource || root.WebKitMediaSource;
             try { if(mediaSource && mediaSource.isTypeSupported)lines.push('MediaSource · AV1: '+(mediaSource.isTypeSupported('video/mp4; codecs="av01.0.12M.08"') ? 'заявлено підтримку' : 'не заявлено підтримку')); } catch(ignore) {}
-            if(storage('beta_player_status',''))lines.push('Бета-плеєр · останній стан: '+storage('beta_player_status',''));
-            if(storage('beta_recovery_status',''))lines.push('Останнє відновлення: '+storage('beta_recovery_status',''));
-            lines.push('AVPlay API: ' + (root.webapis && root.webapis.avplay ? 'доступний' : 'недоступний'));
-            var platform = /\bTizen[\s\/]+([\d.]+)/i.exec(text(root.navigator && root.navigator.userAgent)), model = '';
-            try { if (root.webapis && root.webapis.productinfo && root.webapis.productinfo.getModel) model = text(root.webapis.productinfo.getModel()).replace(/[^\w .-]/g,'').slice(0,60); } catch (ignore) { /* Some app packages lack the productinfo privilege. */ }
-            if (model || platform) lines.push('Телевізор: '+[model,platform ? 'Tizen '+platform[1] : ''].filter(Boolean).join(' · '));
-            try { if (root.webapis && root.webapis.productinfo && root.webapis.productinfo.isUdPanelSupported) lines.push('Панель UHD: '+(root.webapis.productinfo.isUdPanelSupported() ? 'підтримується' : 'не підтримується')); } catch (ignore) { /* Older app packages may not expose this capability. */ }
-            if (storage('avplay_state','')) lines.push('Стан AVPlay останнього запуску: '+storage('avplay_state',''));
-            if (storage('legacy4k_status','')) lines.push('4K старого Tizen: '+storage('legacy4k_status',''));
+            if (!lgApp()) {
+                if(storage('beta_player_status',''))lines.push('Бета-плеєр · останній стан: '+storage('beta_player_status',''));
+                if(storage('beta_recovery_status',''))lines.push('Останнє відновлення: '+storage('beta_recovery_status',''));
+                lines.push('AVPlay API: ' + (root.webapis && root.webapis.avplay ? 'доступний' : 'недоступний'));
+                var platform = /\bTizen[\s\/]+([\d.]+)/i.exec(text(root.navigator && root.navigator.userAgent)), model = '';
+                try { if (root.webapis && root.webapis.productinfo && root.webapis.productinfo.getModel) model = text(root.webapis.productinfo.getModel()).replace(/[^\w .-]/g,'').slice(0,60); } catch (ignore) { /* Some app packages lack the productinfo privilege. */ }
+                if (model || platform) lines.push('Телевізор: '+[model,platform ? 'Tizen '+platform[1] : ''].filter(Boolean).join(' · '));
+                try { if (root.webapis && root.webapis.productinfo && root.webapis.productinfo.isUdPanelSupported) lines.push('Панель UHD: '+(root.webapis.productinfo.isUdPanelSupported() ? 'підтримується' : 'не підтримується')); } catch (ignore) { /* Older app packages may not expose this capability. */ }
+                if (storage('avplay_state','')) lines.push('Стан AVPlay останнього запуску: '+storage('avplay_state',''));
+                if (storage('legacy4k_status','')) lines.push('4K старого Tizen: '+storage('legacy4k_status',''));
+            }
             lines.push('Сесія KinoBase: '+storage('kino_transport','Звичайний запит'));
             var transports = storage('source_transport',{});
             Object.keys(transports).forEach(function (host) { lines.push('З’єднання джерела · '+host+': '+transports[host]); });
             if (storage('kino_playback','')) lines.push('Потік KinoBase: '+storage('kino_playback',''));
             if (storage('stream_format','')) lines.push('Формат потоку: '+storage('stream_format',''));
             if (storage('lab4k_status','')) lines.push('UAKinogo · стан: '+storage('lab4k_status',''));
-            lines.push('UAKinogo · захищений DNS: '+(storage('uakinogo_doh','off') === 'on' ? 'Увімкнено' : 'Вимкнено'));
+            if (!lgApp()) lines.push('UAKinogo · захищений DNS: '+(storage('uakinogo_doh','off') === 'on' ? 'Увімкнено' : 'Вимкнено'));
             if (storage('lab4k_dns','')) lines.push('UAKinogo · DNS останнього запуску: '+storage('lab4k_dns',''));
             if (storage('lab4k_probe','')) lines.push('UAKinogo · локальна перевірка: '+storage('lab4k_probe',''));
             if (storage('lab4k_bridge','')) lines.push('UAKinogo · локальний канал: '+storage('lab4k_bridge',''));
@@ -3648,7 +3684,7 @@
     }
     function startCardLab(session) {
         if (activeSession !== session || storage('uakinogo_beta','off') !== 'on') return;
-        if (androidApp()) { session.labStarted=true; session.status.uakinogo='Alloha потребує Samsung Tizen Sockets'; if(session.screen==='sources')renderSources(session); return; }
+        if (androidApp() || lgApp()) { session.labStarted=true; session.status.uakinogo='Alloha потребує Samsung Tizen Sockets'; if(session.screen==='sources')renderSources(session); return; }
         session.labStarted = true; session.labLaunching = false;
         session.labPending = session.season+':'+session.episode;
         session.status.uakinogo = 'Завантаження адаптера…';
@@ -3926,6 +3962,7 @@
         };
         function addSetting(data) {
             var name=data.param.name.replace(/^faborn_ukr_/,''),group='playback';
+            if (lgApp() && ['player','beta_engine','legacy4k','kino_session','uakinogo_doh'].indexOf(name)>=0) return;
             if (androidApp() && ['player','beta_engine','legacy4k','uakinogo_dns'].indexOf(name)>=0) return;
             Object.keys(routes).forEach(function(id){if(routes[id].indexOf(name)>=0)group=id;});
             if(name.indexOf('screensaver')===0)group='saver';
@@ -3945,6 +3982,7 @@
         });
         // Only this registration is routed; other plugins keep their own API.
         api={addParam:addSetting};
+        if(lgApp()) api.addParam({component:'faborn_ukr',param:{name:'faborn_ukr_lg_player',type:'select',values:{lampa:'Як у Lampa',inner:'Вбудований Lampa',webos:'Системний webOS'},default:'lampa'},field:{name:'Плеєр онлайн · LG',description:'Для історії та вибору озвучення використовуй вбудований плеєр. Якщо системний запуск недоступний, Faborn відкриє відео в Lampa.'}});
         if(androidApp()) api.addParam({component:'faborn_ukr',param:{name:'faborn_ukr_android_torrent',type:'select',values:{lampa:'Як у Lampa',external:'Android без перекодування'},default:'lampa'},field:{name:'Торренти на Android',description:'Якщо вбудований плеєр зависає, відкривай торренти у зовнішньому плеєрі Android, коли TorrServer не перекодовує відео. Для історії плеєр має повернути позицію.'}});
         api.addParam({component:'faborn_ukr',param:{name:'faborn_ukr_player',type:'select',values:{auto:'Автоматично за джерелом',lampa:'Lampa',beta:'Faborn Player · бета'},default:'auto'},field:{name:'Плеєр онлайн',description:'За замовчуванням: Alloha — браузерний HLS, інші джерела — Samsung AVPlay. Обидва в інтерфейсі Faborn. Збережений ручний вибір має пріоритет; режим діє з наступного запуску.'}});
         api.addParam({component:'faborn_ukr',param:{name:'faborn_ukr_beta_engine',type:'select',values:{avplay:'Samsung AVPlay',mse:'Браузерний HLS · бета'},default:'avplay'},field:{name:'Механізм бета-плеєра',description:'Для «Faborn Player · бета». Браузерний HLS використовує HTML5 / MediaSource, як другий плеєр Alloha. Застосовується до наступного запуску; 4K залежить від підтримки кодека в застосунку.'}});

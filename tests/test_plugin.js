@@ -2422,7 +2422,7 @@ function rotatedKinoPage(series,tag){
  var _PageCheck1 = 444;
  </script>`);
 }
-for(const platform of ['android','tizen'])for(const series of [false,true])test(platform+' KinoBase rotating field names reach 2160p for '+(series?'series':'movie'),()=>{
+for(const platform of ['android','tizen','webos'])for(const series of [false,true])test(platform+' KinoBase rotating field names reach 2160p for '+(series?'series':'movie'),()=>{
  const e=kinoEnvironment({series,platform,kinoPage:rotatedKinoPage(series,series?'FirstVersion':'SecondVersion')});
  e.instance.open(series?kinoSeries:kinoMovie);
  const urls=e.state.requests.map(r=>new URL(r.url));
@@ -2436,7 +2436,7 @@ test('KinoBase rejects unrelated, mixed, incomplete or ambiguous movie blocks',(
   assert.throws(()=>api.providerPage(input,'https://kinobase.org/film/208161-movie'),/прямого плеєра/);
  }
 });
-for(const platform of ['android','tizen'])test(platform+' UAKino recognizes a challenge, keeps verified public references only and checks the playlist again',()=>{
+for(const platform of ['android','tizen','webos'])test(platform+' UAKino recognizes a challenge, keeps verified public references only and checks the playlist again',()=>{
  let deny=false,offline=false;
  const e=directEnvironment({platform,intercept(req){
   if(deny && req.url==='https://uakino.best/ua/'){
@@ -2554,4 +2554,37 @@ test('Android KinoBase stops after one retry on older bridges or mismatched resp
   e.instance.open(kinoMovie);assert.equal(attempts,2);
   assert.match(e.state.storage.faborn_ukr_kino_transport,/без cookie/);
  }
+});
+
+test('LG uses Lampa without AVPlay and retains playback history',()=>{
+ const e=multiSourceEnvironment(false,null,{platform:'webos',player:'inner',unsetPlayer:true});
+ e.instance.open(hailCard);e.state.play('1080p');
+ assert.equal(e.state.played.launch_player,'inner');
+ e.state.progress(120,7200);assert.equal(e.state.history.length,1);
+ e.state.params.find(p=>p.param.name==='faborn_ukr_diagnostic').onChange();
+ assert.ok(e.state.menu.items.some(i=>i.title.includes('LG webOS')));
+ assert.ok(!e.state.menu.items.some(i=>i.title.includes('AVPlay')));
+});
+test('LG system dispatch keeps the selected URL and clears the override',()=>{
+ const e=multiSourceEnvironment(false,null,{platform:'webos',player:'webos',unsetPlayer:true});
+ e.root.webOS={platform:{tv:true},service:{request(){}}};
+ const calls=[];
+ e.root.Lampa.Player.play=d=>{e.state.played=d;};
+ e.root.Lampa.Player.runas=v=>calls.push(v);
+ e.instance.open(hailCard);e.state.play('720p');
+ assert.match(e.state.played.url,/720/);assert.equal(e.state.played.quality,undefined);
+ assert.deepEqual(calls,['webos','']);
+});
+test('LG falls back without service and honors inner override even with a synced Samsung setting',()=>{
+ for(const override of [false,true]){
+  const e=multiSourceEnvironment(false,null,{platform:'webos',player:'webos',storage:{faborn_ukr_player:'beta',faborn_ukr_lg_player:override?'inner':'webos'}});
+  if(override)e.root.webOS={platform:{tv:true},service:{request(){}}};
+  e.instance.open(hailCard);e.state.play('1080p');
+  assert.equal(e.state.played.launch_player,'inner');
+ }
+});
+test('LG UAFix hands off online video to Lampa',()=>{
+ const e=uafixRefererEnvironment({platform:'webos',player:'inner',direct:true,storage:{faborn_ukr_uakinogo_beta:'off'}});
+ e.instance.open(e.movie);e.state.play('1080p');
+ assert.equal(e.state.played.launch_player,'inner');
 });
